@@ -34,7 +34,8 @@ dbt then runs the models in that order automatically. The lineage graph in `make
 ## What I saw
 - 5 tasks ran in order and turned green: check_source_files -> extract_load -> dbt_run -> dbt_test -> report
 - report log: the monthly revenue table per ym and category
-- extract_load XCom: the row counts it returned, e.g. {'customers': 20, 'products': 10, 'sales': 244}
+- `extract_load` returns its row counts as an XCom. The original files contain 20 customers,
+  10 products and 244 sales rows
 
 ## Schedule
 `schedule="@daily"` -> runs once a day at 00:00 (cron `0 0 * * *`), timezone Asia/Jakarta.
@@ -49,6 +50,7 @@ gives the same failure, so it should fail immediately and alert someone.
 ## Task order
 `loaded = extract_load(check_source_files())` -> passing the result creates the dependency
 `loaded >> dbt_run >> dbt_test >> report()` -> `>>` means "run left, then right".
+Exercise 6 later added `>> export_csv()` to the end.
 
 ## Task types
 - `@task` = a Python function as a task (check_source_files, extract_load, report)
@@ -64,13 +66,27 @@ No code was changed: extract_load reads every `sales_*.csv`, so new files are pi
 ## Scenario 2 – bad data
 - Red task: `dbt_test`. Failing test: `relationships` on `fact_sales.customer_id` -> `dim_customer.customer_id`
   (customer_id 999 does not exist in dim_customer = an orphan row).
-- Not run: `report` (upstream_failed). Good, because the report would otherwise show numbers
+- Not run: `report` and `export_csv` (both upstream_failed). Good, because the report would otherwise show numbers
   built on bad data. The pipeline stops and someone gets alerted instead.
 
 ## Discussion
-Yes,`dbt_run` had already written the bad row into `dw.fact_sales` before `dbt_test` ran
-(`SELECT * FROM dw.fact_sales WHERE customer_id = 999` returns a row).
-Fix: use `dbt build` instead of `dbt run` + `dbt test`. `dbt build` runs and tests each model
-in DAG order; if a test on an upstream model (e.g. stg_sales) fails, the downstream models
-(fact_sales, mart_*) are skipped, so bad data stops before reaching the warehouse.
-Tests on source/staging (e.g. relationships on stg_sales.customer_id) catch it even earlier.
+Yes. `dbt_run` finished before `dbt_test` started, and the failed `relationships` test found
+1 row in `fact_sales` whose customer does not exist. The bad row had already been written.
+
+Using one `dbt build` with only the current test is not enough. The test is on `fact_sales`, so the
+bad row is written before the test fails. dbt then skips only `mart_sales_region_month` and
+`mart_top_customers`, because they depend on both tables used by the test (`fact_sales` and `dim_customer`).
+
+Adding a `relationships` test on `stg_sales` and running one `dbt build` is not enough either.
+The test uses `stg_sales` and `stg_customers`, but `fact_sales` depends only on `stg_sales`,
+so dbt does not make `fact_sales` wait for that test.
+
+Proposed fix (not added to this pipeline): add an error-level `relationships` test on
+`stg_sales.customer_id` -> `stg_customers`, then build staging and marts in two steps:
+
+```bash
+dbt build --select staging --profiles-dir . && dbt build --select marts --profiles-dir .
+```
+
+(Run from the `dbt/` folder.) If a staging test fails with an error, `&&` stops the marts step,
+so the bad row does not reach `fact_sales`. The row is still in `raw` and visible in the `stg_sales` view.

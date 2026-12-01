@@ -1,5 +1,65 @@
 # Lab 12 — Data Pipeline Automation
 
+## Completed work
+
+This repository contains my completed Lab 12 pipeline. It was run in GitHub Codespaces.
+My answers to Parts B–D are in [answers.md](answers.md). The original lab instructions are
+[below](#original-lab-instructions) and describe the starter version (5 tasks and 18 checks).
+
+Final task order:
+
+```
+check_source_files → extract_load → dbt_run → dbt_test → report → export_csv
+```
+
+### Exercises
+
+| Exercise | What was added | File |
+|---|---|---|
+| E1 | Sales by region and month | [mart_sales_region_month.sql](dbt/models/marts/mart_sales_region_month.sql) |
+| E2 | Top 5 products per category, using `ROW_NUMBER()` and `QUALIFY` | [mart_top5_products_per_category.sql](dbt/models/marts/mart_top5_products_per_category.sql) |
+| E3 | Month-over-month revenue growth, using `LAG()` | [mart_revenue_growth.sql](dbt/models/marts/mart_revenue_growth.sql) |
+| E4 | Top 10 customers by total spending | [mart_top_customers.sql](dbt/models/marts/mart_top_customers.sql) |
+| E5 | `accepted_values` test on `dim_product.category` | [schema.yml](dbt/models/marts/schema.yml) |
+| E6 | `export_csv` task | [retail_pipeline.py](dags/retail_pipeline.py) → [monthly_revenue.csv](data/export/monthly_revenue.csv) |
+
+### Results (January–July 2024)
+
+- **Airflow:** all 6 tasks succeeded in the clean run on 30 November 2026.
+- **dbt tests:** 19 in total: 18 passed, 1 warning and 0 errors. The warning is expected: one sale
+  has an invalid date, so it is left out of `fact_sales`.
+- **New data:** after the July file was added, July appeared in the revenue growth mart and
+  the exported CSV. Loading it needed no code changes. Revenue was 81,300,000, down 37.73% from June.
+- **Top customer:** Nanda Pratama, with total spending of 65,900,000.
+- **CSV export:** 62 data rows plus a header.
+- **Bad data:** the `relationships` test found 1 `fact_sales` row with an unknown customer.
+  `dbt_test` failed, so `report` and `export_csv` did not run. However, `dbt_run` had already
+  written the row. [answers.md](answers.md) explains how to prevent this.
+
+### How to run it
+
+Open the repository in Codespaces or a dev container, and wait for `Setup complete`.
+Then open a new terminal and run:
+
+```bash
+make pipeline    # load the data, build the models and run the tests
+make run-dag     # run all 6 Airflow tasks once
+```
+
+To use the Airflow UI instead of `make run-dag`, run `make airflow` and open port 8080.
+
+`data/raw/` already includes the July file, so row counts are higher than the starter counts in
+the instructions. `make reset` deletes that file; run `make new-day` to add it again.
+
+### Help used
+
+Claude (AI) provided step-by-step guidance, troubleshooting, draft answers, the code for E1–E6
+and a draft of this section. I ran the lab in my GitHub codespace.
+
+---
+
+## Original lab instructions
+
 In **Practice 10** you wrote one Python script that did everything:
 read the CSVs, clean them with pandas, build a star schema in DuckDB,
 run quality checks and print a report. It worked, but **you** had to run it,
